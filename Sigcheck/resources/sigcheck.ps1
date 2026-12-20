@@ -22,6 +22,125 @@ $Extensions = @(
     '*.drv'
 )
 
+function Update-Sigcheck {
+	$url = 'https://learn.microsoft.com/en-us/sysinternals/downloads/sigcheck'
+
+	#$pageUrl       = 'https://learn.microsoft.com/en-us/sysinternals/downloads/sigcheck'
+	$downloadUrl   = 'https://download.sysinternals.com/files/Sigcheck.zip'
+	
+	$tempPath      = Join-Path $env:TEMP 'SigcheckUpdate'
+	$zipPath       = Join-Path $tempPath 'Sigcheck.zip'
+	$extractPath   = Join-Path $tempPath 'Extracted'
+	$exePath = "$sigcheck"
+	
+	$resourcesPath = $resourcesMainDir
+
+	$html = (Invoke-WebRequest -Uri $url -UseBasicParsing).Content
+	
+	# Check local executable
+	if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+		Write-Warning "File not found: $exePath"
+	}
+
+	if ($html -match '<h1[^>]*id=["'']sigcheck-v[\d-]+["''][^>]*>\s*Sigcheck\s+v(?<Version>\d+(?:\.\d+)*)\s*</h1>') {
+		$web_version = $Matches.Version
+		Write-Host "Sigcheck version: $web_version"
+	}
+	else {
+		Write-Warning 'Could not find the Sigcheck version.'
+	}
+
+	$versionInfo = (Get-Item -LiteralPath $exePath -ErrorAction SilentlyContinue).VersionInfo
+	$exeVersionText = $versionInfo.ProductVersion
+
+	if (-not $exeVersionText -or [version]$exeVersionText -lt [version]$web_version) {
+		Write-Host "Update available"
+		$update=1
+		$downloadedVersion = $web_version
+	}
+	elseif ([version]$exeVersionText -gt [version]$web_version) {
+		Write-Host "Installed version is newer"
+	}
+	else {
+		Write-Host "Versions are equal. No update needed"
+	}
+	
+	if ($update -eq 1) {
+		
+		#$resourcesPath = Join-Path $PSScriptRoot
+		$exePath       = Join-Path $resourcesPath 'sigcheck64.exe'
+
+		#$pageUrl       = 'https://learn.microsoft.com/en-us/sysinternals/downloads/sigcheck'
+		#$downloadUrl   = 'https://download.sysinternals.com/files/Sigcheck.zip'
+
+		$tempPath      = Join-Path $env:TEMP 'SigcheckUpdate'
+		$zipPath       = Join-Path $tempPath 'Sigcheck.zip'
+		$extractPath   = Join-Path $tempPath 'Extracted'
+
+		try {
+			# Prepare temporary directory
+			if (Test-Path -LiteralPath $tempPath) {
+				Remove-Item -LiteralPath $tempPath -Recurse -Force
+			}
+
+			New-Item -Path $extractPath -ItemType Directory -Force | Out-Null
+			New-Item -Path $resourcesPath -ItemType Directory -Force | Out-Null
+
+			# Download official Sysinternals archive
+			Write-Host 'Downloading Sigcheck...'
+
+			Invoke-WebRequest `
+				-Uri $downloadUrl `
+				-OutFile $zipPath `
+				-UseBasicParsing `
+				-ErrorAction Stop
+
+			# Extract into temporary directory
+			Write-Host 'Extracting archive...'
+
+			Expand-Archive `
+				-LiteralPath $zipPath `
+				-DestinationPath $extractPath `
+				-Force
+
+			# Validate the new executable
+			$downloadedExe = Join-Path $extractPath 'sigcheck64.exe'
+
+			if (-not (Test-Path -LiteralPath $downloadedExe -PathType Leaf)) {
+				throw 'The downloaded archive does not contain sigcheck64.exe.'
+			}
+
+			# Copy extracted files into resources
+			Write-Host "Installing Sigcheck $downloadedVersion..."
+
+			Copy-Item `
+				-Path (Join-Path $extractPath '*') `
+				-Destination $resourcesPath `
+				-Recurse `
+				-Force
+
+			Write-Host "Sigcheck updated successfully: $exeVersion -> $downloadedVersion" `
+				-ForegroundColor Green
+		}
+		catch {
+			Write-Error "Sigcheck update failed: $($_.Exception.Message)"
+			Write-Error "Using old version"
+		}
+		finally {
+			# Remove temporary download and extracted files
+			if (Test-Path -LiteralPath $tempPath) {
+				Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+			}
+		}
+	}
+
+}
+Update-Sigcheck
+
+$sigcheck = Join-Path `
+    -Path $resourcesMainDir `
+    -ChildPath 'sigcheck64.exe'
+
 # To scan all files, use:
 # $Extensions = $null
 
@@ -202,35 +321,37 @@ function Select-Folder {
         -AssemblyName System.Windows.Forms `
         -ErrorAction Stop
 
-    while ($true) {
-        $dialog = New-Object `
-            System.Windows.Forms.FolderBrowserDialog
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 
-        try {
-            if (
-                $null -ne $script:text_msg -and
-                $null -ne $script:text_msg.selectdir -and
-                $script:text_msg.selectdir.ToString().Trim().Length -gt 0
-            ) {
-                $Description = $script:text_msg.selectdir.ToString()
-            }
-
-            $dialog.Description = $Description
-            $dialog.ShowNewFolderButton = $false
-
-            $result = $dialog.ShowDialog()
-
-            if ($result.ToString() -eq 'OK') {
-                return $dialog.SelectedPath
-            }
-
-            Write-Host `
-                'Please select a folder.' `
-                -ForegroundColor Red
+    try {
+        if (
+            $null -ne $script:text_msg -and
+            $null -ne $script:text_msg.selectdir -and
+            $script:text_msg.selectdir.ToString().Trim().Length -gt 0
+        ) {
+            $Description = $script:text_msg.selectdir.ToString()
         }
-        finally {
-            $dialog.Dispose()
+
+        $dialog.Description = $Description
+        $dialog.ShowNewFolderButton = $false
+
+        $result = $dialog.ShowDialog()
+
+        if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+            return $dialog.SelectedPath
         }
+		
+		if ($result -ne [System.Windows.Forms.DialogResult]::OK) {
+			Write-Host 'Folder selection was cancelled. Exiting.' `
+			-ForegroundColor Yellow
+			exit 0
+		}
+
+        # Cancel was selected.
+        return $null
+    }
+    finally {
+        $dialog.Dispose()
     }
 }
 
